@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<link rel="icon" href="markers/bag-official.svg">
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
 <title>어디쓰 운영자 화면</title>
 <!-- 운영자 한 사람이 문의에 답하고 삭제 요청을 판단하는 화면. 화면 모양은 sketch/inquiry-screens.html의 운영자 화면.
      이 화면을 숨기는 것으로 지키지 않는다. 서버의 /api/admin/ 창구가 로그인한 계정 번호를 env.ADMIN_USER_IDS와 견주어 막는다. -->
@@ -21,6 +22,7 @@
   :focus-visible { outline: 3px solid var(--navy); outline-offset: 2px; }
   header { background: #fff; border-bottom: 1.5px solid var(--line); padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
   header b { font-size: 20px; font-weight: 700; }
+  .logo { display: inline-flex; align-items: flex-end; letter-spacing: -0.02em; line-height: 1; vertical-align: -0.1em; } .logo .ssang { width: 1.02em; height: 1.02em; margin-left: .04em; margin-bottom: -.04em; flex: none; }   /* 어디쓰 로고: ㅆ = 묶은 봉투 둘(2026-12-07, scripts/make-brand.mjs와 같은 모양) */
   header b small { font-size: 15px; font-weight: 400; color: var(--muted); margin-left: 8px; }
   header .who { font-size: 15px; color: var(--muted); }
   main { max-width: 1240px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 24px; align-items: start; }
@@ -79,7 +81,7 @@
 </style>
 </head>
 <body>
-<header><b>어디쓰<small>운영자 화면</small></b><span class="who" id="who"></span></header>
+<header><b><span class="logo" role="img" aria-label="어디쓰"><span aria-hidden="true">어디</span><svg class="ssang" viewBox="0 0 100 100" aria-hidden="true"><g fill="#12766B"><path d="M27 14 l-7 -9 q-2 -3 1.5 -3 l5.5 6 l5.5 -6 q3.5 0 1.5 3 l-7 9 z"/><path d="M27 15 C17 24 3 42 5 55 Q7 66 19 66 H35 Q47 66 49 55 C51 42 37 24 27 15 Z"/><path d="M73 14 l-7 -9 q-2 -3 1.5 -3 l5.5 6 l5.5 -6 q3.5 0 1.5 3 l-7 9 z"/><path d="M73 15 C63 24 49 42 51 55 Q53 66 65 66 H81 Q93 66 95 55 C97 42 83 24 73 15 Z"/></g><rect x="2" y="76" width="96" height="12" rx="6" fill="#1B2233"/></svg></span><small>운영자 화면</small></b><span class="who" id="who"></span></header>
 
 <div class="center panel" id="gate" hidden>
   <h1 id="gateTitle">운영자 로그인</h1>
