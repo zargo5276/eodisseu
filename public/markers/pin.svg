@@ -1,0 +1,2 @@
+<!-- 어디쓰: 자리를 정할 때 쓰는 핀. 뾰족한 끝(22, 54)이 가리키는 자리다 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 56" width="44" height="56"><path d="M22 54 C22 54 40 34 40 20 A18 18 0 1 0 4 20 C4 34 22 54 22 54Z" fill="#1B2233" stroke="#fff" stroke-width="2"/><circle cx="22" cy="20" r="6" fill="#fff"/></svg>

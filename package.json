@@ -1,0 +1,13 @@
+{
+  "name": "eodisseu",
+  "private": true,
+  "type": "module",
+  "description": "어디쓰: 우리 동네 쓰레기 지도. 덧붙인 부품은 Claude를 부르는 공식 SDK 하나다.",
+  "scripts": {
+    "dev": "node dev.mjs",
+    "extract": "node scripts/extract.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0"
+  }
+}

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="markers/bag-official.svg">
+<title>어디쓰 운영자 화면</title>
+<!-- 운영자 한 사람이 문의에 답하고 삭제 요청을 판단하는 화면. 화면 모양은 sketch/inquiry-screens.html의 운영자 화면.
+     이 화면을 숨기는 것으로 지키지 않는다. 서버의 /api/admin/ 창구가 로그인한 계정 번호를 env.ADMIN_USER_IDS와 견주어 막는다. -->
+<style>
+  @font-face { font-family: Pretendard; font-weight: 400; font-display: swap; src: url(fonts/Pretendard-Regular.woff2) format("woff2"); }
+  @font-face { font-family: Pretendard; font-weight: 600; font-display: swap; src: url(fonts/Pretendard-SemiBold.woff2) format("woff2"); }
+  @font-face { font-family: Pretendard; font-weight: 700; font-display: swap; src: url(fonts/Pretendard-Bold.woff2) format("woff2"); }
+  :root { --ink: #1B2233; --muted: #5F646E; --line: #D5D8DE; --layer: #F3F4F7; --soft: #F0F1F4; --red: #C8323A; --teal: #12766B; --navy: #34479E; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body { font-family: Pretendard, "Malgun Gothic", sans-serif; font-size: 16px; line-height: 1.55; color: var(--ink); background: var(--layer); word-break: keep-all; font-variant-numeric: tabular-nums; }
+  button, textarea, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--navy); outline-offset: 2px; }
+  header { background: #fff; border-bottom: 1.5px solid var(--line); padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  header b { font-size: 20px; font-weight: 700; }
+  header b small { font-size: 15px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+  header .who { font-size: 15px; color: var(--muted); }
+  main { max-width: 1240px; margin: 0 auto; padding: 24px; display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 24px; align-items: start; }
+  .panel { background: #fff; border: 1.5px solid var(--line); border-radius: 12px; padding: 20px 24px; }
+  h1 { font-size: 22px; font-weight: 700; }
+  h2 { font-size: 20px; font-weight: 700; }
+  h3 { font-size: 16px; font-weight: 600; color: var(--muted); margin: 20px 0 6px; }
+  .meta { color: var(--muted); font-size: 15px; }
+  .row { display: block; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); padding: 12px 8px; border-radius: 0; }
+  .row:hover, .row[aria-current="true"] { background: var(--soft); }
+  .row .l1 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  .row .l1 b { font-weight: 700; }
+  .row .first { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .due { font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .due.near, .due.over { color: var(--red); }
+  .foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn { min-height: 44px; padding: 8px 16px; border-radius: 6px; font-weight: 600; border: 2px solid var(--ink); background: #fff; }
+  .btn.main { background: var(--ink); color: #fff; }
+  .btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
+  .btn.small { min-height: 36px; padding: 4px 12px; font-size: 15px; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .bub { padding: 10px 14px; border-radius: 6px; margin-top: 8px; white-space: pre-line; overflow-wrap: anywhere; }
+  .bub small { display: block; color: var(--muted); font-size: 14px; }
+  .bub.user, .bub.requester, .bub.author { background: var(--soft); margin-right: 48px; }
+  .bub.operator { border: 1.5px solid var(--ink); margin-left: 48px; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 16px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .kv dt { color: var(--muted); font-size: 15px; }
+  .photo { max-width: 100%; max-height: 320px; border-radius: 6px; margin-top: 8px; border: 1.5px solid var(--line); }
+  label.lab { display: flex; justify-content: space-between; font-weight: 600; margin: 16px 0 4px; }
+  label.lab span { font-weight: 400; color: var(--muted); font-size: 15px; }
+  textarea { display: block; width: 100%; height: 96px; border: 2px solid var(--ink); border-radius: 6px; padding: 8px 12px; resize: vertical; }
+  .check { display: flex; gap: 10px; align-items: center; margin-top: 12px; font-weight: 600; }
+  .check input { width: 22px; height: 22px; accent-color: var(--ink); }
+  .refuse { border-left: 4px solid var(--red); padding-left: 16px; margin-top: 8px; }
+  .err { color: var(--red); font-weight: 600; font-size: 15px; margin-top: 8px; }
+  .ok { color: var(--teal); font-weight: 600; font-size: 15px; margin-top: 8px; }
+  .state { font-size: 14px; font-weight: 600; padding: 2px 8px; border-radius: 4px; border: 1.5px solid currentColor; color: var(--muted); }
+  .state.hid { color: var(--red); }
+  .tag { display: inline-block; font-size: 13px; font-weight: 700; padding: 1px 6px; border-radius: 2px; border: 1.5px solid currentColor; margin-right: 6px; }
+  .tag.need { color: var(--red); } .tag.pass { color: var(--teal); } .tag.wait { color: var(--muted); }
+  .ai { background: var(--soft); border-radius: 6px; padding: 10px 14px; margin-top: 8px; font-size: 15px; }
+  .wrap { overflow-x: auto; }
+  .log { border-collapse: collapse; }
+  .log th { text-align: left; font-size: 14px; color: var(--muted); font-weight: 600; padding: 4px 12px 4px 0; }
+  .log td { font-size: 14px; padding: 6px 12px 6px 0; vertical-align: top; border-top: 1px solid var(--line); }
+  .log tr.sub td { border-top: 1px dashed var(--line); color: var(--muted); } .log tr.sub td:nth-child(2) { padding-left: 12px; }
+  .log td:first-child, .log td:nth-child(2), .log td:nth-child(3) { white-space: nowrap; }
+  .log .void td { color: var(--muted); text-decoration: line-through; }
+  .opt { display: flex; gap: 10px; align-items: center; padding: 6px 0; }
+  .opt input { width: 20px; height: 20px; accent-color: var(--ink); }
+  .mono { font-family: Consolas, "Courier New", monospace; background: var(--soft); padding: 2px 6px; border-radius: 4px; overflow-wrap: anywhere; }
+  .center { max-width: 560px; margin: 64px auto; }
+  .btn.kakao { background: #FEE500; border-color: #FEE500; color: rgba(0, 0, 0, .85); display: inline-flex; gap: 8px; align-items: center; margin-top: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 16px; } header { padding: 12px 16px; } }
+</style>
+</head>
+<body>
+<header><b>어디쓰<small>운영자 화면</small></b><span class="who" id="who"></span></header>
+
+<div class="center panel" id="gate" hidden>
+  <h1 id="gateTitle">운영자 로그인</h1>
+  <p class="meta" id="gateText" style="margin-top:8px">운영자로 등록한 카카오 계정으로 로그인하세요.</p>
+  <button class="btn kakao" id="btnLogin" type="button"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5C5.3 2.5 1.5 5.5 1.5 9.2c0 2.4 1.6 4.5 4 5.7l-1 3.6 4.1-2.7c.5.1.9.1 1.4.1 4.7 0 8.5-3 8.5-6.7S14.7 2.5 10 2.5z" fill="#000"/></svg>카카오 로그인</button>
+  <button class="btn" id="btnLogout" type="button" hidden style="margin-top:16px">로그아웃</button>
+</div>
+
+<main id="app" hidden>
+  <section class="panel" aria-labelledby="qTitle">
+    <!-- 제보 확인: AI 두 단계(담당 Sonnet, 총괄 Opus)를 거친 제보를 운영자가 승인하거나 반려한다 -->
+    <!-- 제보 내역(2026-12-03 늦은 밤): 일자별·지역별로 모든 제보를 보고 숨기기, 지도에서 내리기, 강제 삭제 -->
+    <h1 id="hiTitle">제보 내역</h1>
+    <div class="btns" style="margin-top:6px"><button class="btn small" id="btnHistDay" type="button">일자별</button><button class="btn small" id="btnHistArea" type="button">지역별</button></div>
+    <h1 id="rvTitle" style="margin-top:28px">제보 확인</h1>
+    <div class="btns" style="margin:8px 0"><button class="btn small main" id="btnRun" type="button">AI 검사 돌리기</button><span class="meta" id="aiInfo" style="align-self:center"></span></div>
+    <p class="meta" id="runMsg"></p>
+    <div id="reviews"></div>
+    <!-- 주민이 "없어졌어요"를 누른 쓰레기통. 운영자가 지도에서 내리거나 그대로 둔다 -->
+    <h1 id="binTitle" style="margin-top:28px">없어졌다는 쓰레기통</h1>
+    <div id="bins" style="margin-top:8px"></div>
+    <!-- 지자체 공개 자료의 쓰레기통에 "없어졌어요"가 온 것. 원래 자료는 고치지 않고 우리 지도에서만 내린다 -->
+    <h1 id="pbTitle" style="margin-top:28px">없어졌다는 공공 쓰레기통</h1>
+    <div id="pbins" style="margin-top:8px"></div>
+    <!-- 같은 곳 제보로 묶인 것. 운영자가 묶기를 풀 수 있다 -->
+    <h1 id="grpTitle" style="margin-top:28px">같은 곳 제보</h1>
+    <div id="groups" style="margin-top:8px"></div>
+    <h1 id="qTitle" style="margin-top:28px">기다리는 일</h1>
+    <p class="meta">기한이 가까운 것부터. 2일 안이거나 넘긴 것은 빨간 글씨.</p>
+    <div id="queue" style="margin-top:12px"></div>
+    <div class="foot"><span id="counts"></span><button class="btn small" id="btnPurge" type="button" hidden>지울 때가 된 기록 지우기</button></div>
+  </section>
+  <section class="panel" id="detail" aria-live="polite"><p class="meta">왼쪽에서 하나를 고르세요.</p></section>
+</main>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script src="account.js"></script>
+<script src="redact.js"></script>
+<script src="map.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "어디쓰: 우리 동네 쓰레기 지도",
+  "short_name": "어디쓰",
+  "description": "경산시 하양읍의 쓰레기 배출 장소, 무단투기, 쓰레기통을 지도로 보고 알립니다.",
+  "lang": "ko",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

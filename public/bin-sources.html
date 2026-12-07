@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>공공 자료 출처 · 어디쓰</title>
+<!-- 지도의 흰 통 표시(지자체 공개 자료의 쓰레기통)를 만든 자료의 목록. public/bins/public-bins.json의 sources를 읽어 그린다.
+     공공누리 제1유형 자료가 있어 출처를 밝힌다. 지자체가 이 서비스를 후원하거나 보증하는 것처럼 쓰지 않는다. -->
+<style>
+  @font-face { font-family: Pretendard; font-weight: 400; font-display: swap; src: url(fonts/Pretendard-Regular.woff2) format("woff2"); }
+  @font-face { font-family: Pretendard; font-weight: 600; font-display: swap; src: url(fonts/Pretendard-SemiBold.woff2) format("woff2"); }
+  @font-face { font-family: Pretendard; font-weight: 700; font-display: swap; src: url(fonts/Pretendard-Bold.woff2) format("woff2"); }
+  :root { --ink: #1B2233; --muted: #5F646E; --line: #D5D8DE; --soft: #F0F1F4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: var(--ink); font: 16px/1.6 Pretendard, system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 24px; margin: 0 0 8px; } p { margin: 8px 0; } .meta { color: var(--muted); font-size: 15px; }
+  ol { padding-left: 20px; } li { margin: 10px 0; } li b { font-weight: 600; } li span { display: block; color: var(--muted); font-size: 14px; word-break: break-all; }
+  a { color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+<p><a href="./">← 지도로 돌아가기</a></p>
+<h1>공공 자료 출처</h1>
+<p>지도의 공공 쓰레기통(흰 통)과 지자체가 정한 배출 장소(초록 봉투)는 지방자치단체와 행정안전부가 공공데이터로 공개한 자료를 어디쓰가 지도에 옮긴 것입니다. 지자체나 행정안전부가 어디쓰를 만들거나 후원하는 것은 아닙니다. 자료가 만들어진 뒤 바뀐 곳이 있어 현장과 다를 수 있습니다. 없어진 쓰레기통은 그 표시를 눌러 "없어졌어요"로 알려 주세요.</p>
+<p class="meta">공공누리 제1유형(출처표시) 자료는 "기관, 연도, 유형, 자료 이름, 원문"을 적었습니다. 그 밖의 자료는 공공데이터포털이 "이용허락범위 제한 없음"으로 공개한 것입니다.</p>
+<h2 style="font-size:19px;margin-top:24px">1. 공공 쓰레기통(위치가 적힌 자료)</h2>
+<p class="meta" id="sumBins">자료를 불러오는 중입니다.</p>
+<ol id="listBins"></ol>
+<h2 style="font-size:19px;margin-top:24px">2. 배출 장소(위치가 적힌 자료)</h2>
+<ol id="listPlaces"></ol>
+<h2 style="font-size:19px;margin-top:24px">3. 주소만 공개된 쓰레기통과 배출 장소</h2>
+<p class="meta">이 자료는 위치(위도·경도) 없이 주소나 이름만 있어, 그 동네를 지도에서 보실 때 주소로 자리를 찾아 표시합니다. 그래서 실제 위치와 조금 다를 수 있습니다.</p>
+<ol id="listAddr"></ol>
+</main>
+<script src="bin-sources.js"></script>
+</body>
+</html>

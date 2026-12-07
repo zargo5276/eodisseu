@@ -1,0 +1,782 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<!-- viewport-fit=cover: 화면의 둥근 모서리와 아래 홈 막대까지 쓰고, 여백은 아래 CSS의 env(safe-area-inset-*)로 준다. 확대를 막는 값은 넣지 않는다 -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="markers/bag-official.svg">
+<!-- 홈 화면에 추가(앱처럼 설치). 서비스 워커는 두지 않는다: 지도와 제보는 늘 새것이어야 해서 화면을 기기에 묵혀 두지 않는다 -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#FFFFFF">
+<title>어디쓰: 우리 동네 쓰레기 지도</title>
+<style>
+  /* 주민이 휴대폰으로 보는 화면. 색, 글꼴, 간격은 디자인 양식(design-standard)의 값이다.
+     화면의 상태는 body의 data-mode 하나로 정한다: browse(지도 보기) → aim(자리 맞추기) → form(종류와 메모) → done(접수됨) */
+  @font-face { font-family: Pretendard; font-weight: 400; font-display: swap; src: url(fonts/Pretendard-Regular.woff2) format("woff2"); }
+  @font-face { font-family: Pretendard; font-weight: 600; font-display: swap; src: url(fonts/Pretendard-SemiBold.woff2) format("woff2"); }
+  @font-face { font-family: Pretendard; font-weight: 700; font-display: swap; src: url(fonts/Pretendard-Bold.woff2) format("woff2"); }
+  :root { --ink: #1B2233; --muted: #5F646E; --line: #D5D8DE; --layer: #F3F4F7; --soft: #F0F1F4; --red: #C8323A;
+          --safe-b: max(16px, env(safe-area-inset-bottom)); --safe-t: env(safe-area-inset-top, 0px);
+          --kb: 0px; /* 자판이 가리는 높이. 아래 스크립트가 넣는다 */ }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body { font-family: Pretendard, "Malgun Gothic", sans-serif; font-size: 17px; line-height: 1.5; color: var(--ink); background: var(--layer); word-break: keep-all; font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%; }
+  [hidden] { display: none !important; }
+  button, textarea, input { font: inherit; color: inherit; }
+  button { touch-action: manipulation; cursor: pointer; }
+
+  /* 지도는 화면 전체. 주소창이 드나들어도 아래가 잘리지 않게 dvh를 쓴다 (못 알아듣는 브라우저는 vh) */
+  #map { position: fixed; left: 0; top: 0; width: 100%; height: 100vh; height: 100dvh; }
+
+  .bar { position: fixed; left: 0; right: 0; z-index: 20; background: #fff; }
+  .top { top: 0; padding: calc(8px + var(--safe-t)) 16px 8px; min-height: 56px; border-bottom: 1.5px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .top b { font-size: 20px; font-weight: 700; white-space: nowrap; }
+  .top b small { font-size: 15px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+  /* 위쪽 띠 오른쪽의 계정 단추: 로그인 / 닉네임 정하기 / 내 닉네임 */
+  .chip { min-height: 40px; max-width: 50%; padding: 4px 12px; border: 2px solid var(--ink); border-radius: 6px; background: #fff; font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .top b { overflow: hidden; text-overflow: ellipsis; }
+  .guide { top: 0; padding: calc(14px + var(--safe-t)) 16px 14px; background: var(--ink); color: #fff; font-weight: 600; }
+  .guide small { display: block; font-weight: 400; font-size: 15px; opacity: .85; }
+  .bottom { bottom: 0; padding: 12px 16px var(--safe-b); border-top: 1.5px solid var(--line); }
+  .inner { max-width: 480px; margin: 0 auto; }
+
+  .btn { display: block; width: 100%; min-height: 48px; padding: 8px 16px; border-radius: 6px; font-size: 17px; font-weight: 600; border: 2px solid var(--ink); background: #fff; color: var(--ink); }
+  .btn.main { background: var(--ink); color: #fff; }
+  .btn[aria-disabled="true"] { opacity: .7; }
+  .two { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
+  .two .btn { width: auto; }
+  :focus-visible { outline: 3px solid #34479E; outline-offset: 2px; }
+
+  /* 머리 줄 아래의 지역 검색창(2026-12-04). 카카오맵·네이버지도처럼 지도 위 맨 위에 둥근 칸 하나 */
+  .searchbar { position: fixed; left: 0; right: 0; top: calc(56px + var(--safe-t)); z-index: 16; padding: 8px 12px 0; pointer-events: none; }
+  .sbox { pointer-events: auto; display: flex; align-items: center; gap: 8px; width: 100%; height: 44px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 22px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.10); font-size: 16px; color: var(--muted); text-align: left; }
+  /* 필터와 아이콘 설명 단추: 검색창 아래 왼쪽 */
+  .mapctl { position: fixed; left: 12px; top: calc(116px + var(--safe-t)); z-index: 15; display: grid; justify-items: start; gap: 8px; }
+  .ctl { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 20px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.10); font-size: 15px; font-weight: 600; }
+  .ctl.round { width: 40px; padding: 0; justify-content: center; }
+  .ctl.round i { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--ink); display: grid; place-items: center; font-style: normal; font-size: 14px; font-weight: 700; line-height: 1; }
+  .fdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+  /* 필터·아이콘 설명 칸: 검색창이 있던 자리에 붙어 열린다. 지도는 그대로 보이고, 지도를 누르면 닫힌다 */
+  .mpanel { position: fixed; left: 12px; right: 12px; top: calc(64px + var(--safe-t)); z-index: 17; max-width: 360px; background: #fff; border: 1.5px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.14); padding: 10px 14px 12px; }
+  .phead { display: flex; justify-content: space-between; align-items: center; min-height: 36px; }
+  .phead b { font-size: 17px; }
+  .pclose { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px; border: 0; background: none; font-size: 15px; font-weight: 600; color: var(--ink); }
+  .psub { color: var(--muted); font-size: 14px; margin: 2px 0 6px; }
+  .frow, .lrow { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 16px; border-top: 1px solid var(--line); }
+  .frow { cursor: pointer; } .frow input { width: 22px; height: 22px; margin: 0; accent-color: var(--ink); flex: none; }
+  .frow img, .lrow img { width: 24px; height: 25px; flex: none; } .lrow small { color: var(--muted); font-size: 13px; }
+  .pfoot { display: flex; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 6px; }
+  .pfoot .more { min-height: 40px; padding: 0 4px; border: 0; background: none; font-size: 15px; font-weight: 600; color: #34479E; text-decoration: underline; }
+  body.panel-open :is(.searchbar, .mapctl) { display: none; }
+  /* 지역 고르기: 화면 전체 */
+  .regionp { position: fixed; inset: 0; z-index: 45; background: #fff; padding: calc(8px + var(--safe-t)) 16px var(--safe-b); overflow-y: auto; }
+  .rhead { display: flex; justify-content: space-between; align-items: center; min-height: 48px; } .rhead b { font-size: 20px; }
+  .rinput { width: 100%; height: 48px; border: 2px solid var(--ink); border-radius: 24px; padding: 0 16px; font-size: 16px; margin: 4px 0 10px; }
+  .rtabs { display: flex; align-items: center; gap: 8px; border-bottom: 1.5px solid var(--line); padding-bottom: 8px; margin-bottom: 10px; font-weight: 600; }
+  .rtabs button { min-height: 36px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 18px; background: #fff; font-size: 15px; }
+  .rgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .rgrid button { min-height: 44px; border: 1.5px solid var(--line); border-radius: 8px; background: #fff; font-size: 15px; padding: 4px; }
+  .rgrid button small { display: block; color: var(--muted); font-size: 12px; }
+  .rgrid .none { grid-column: 1 / -1; color: var(--muted); font-size: 15px; }
+  /* 내 위치로: 오른쪽 아래. 아래 띠의 높이는 스크립트가 --barh로 넣는다 */
+  .zoom { position: fixed; right: 12px; bottom: calc(var(--barh, 120px) + 12px); z-index: 15; display: grid; background: #fff; border: 1.5px solid var(--line); border-radius: 22px; overflow: hidden; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+  .zoom button { width: 44px; height: 44px; background: #fff; border: 0; }
+  .zoom .me { display: grid; place-items: center; }
+  body[data-mode="form"] .zoom, body[data-mode="choose"] .zoom, body[data-mode="done"] .zoom { display: none; }
+  /* 정보 칸이 떠 있으면 아래 줄(쓰레기통 찾기, 제보하기, 처리방침)을 숨기고 칸이 맨 아래에 붙는다 */
+  #barBrowse.carding :is(.two, .bar-links) { display: none; }
+  #barBrowse.carding .card { margin-bottom: 0; max-height: 60vh; max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
+  /* 칸이 길어도 단추 줄([치워졌어요] [메모 작성])은 칸 맨 아래에 붙어 늘 보인다. 내용은 칸 너비를 다 쓰고 제목만 닫기 단추 자리를 비운다 */
+  #barBrowse.carding .card { padding-right: 0; }
+  #barBrowse.carding #cardBody > b:first-child { display: block; padding-right: 44px; }
+  #barBrowse.carding .card .acts { position: sticky; bottom: 0; background: #fff; padding: 8px 0 2px; margin-top: 6px; }
+  #barBrowse.carding .card .photo { max-height: 170px; }
+  .notice { position: fixed; left: 12px; right: 12px; top: calc(64px + var(--safe-t)); z-index: 30; background: #fff; border: 2px solid var(--red); border-radius: 6px; padding: 8px 12px; font-size: 15px; }
+
+  /* 자리 맞추기: 표시는 화면 가운데에 고정이고 지도가 움직인다. 핀의 뾰족한 끝이 지도의 한가운데다 */
+  .aim { position: fixed; left: 50%; top: 50vh; top: 50dvh; z-index: 15; width: 44px; height: 56px; transform: translate(-50%, -100%); pointer-events: none; }
+  .addr { position: fixed; left: 50%; top: calc(50vh + 12px); top: calc(50dvh + 12px); z-index: 15; transform: translateX(-50%); max-width: calc(100% - 32px); background: #fff; border: 2px solid var(--ink); border-radius: 6px; padding: 6px 12px; font-size: 15px; font-weight: 600; text-align: center; pointer-events: none; }
+  .addr.warn { border-color: var(--red); color: var(--red); }
+  .addr:empty { display: none; }
+  /* 자리 맞추기의 주소 칸(2026-12-03): 지금 지도 가운데의 주소가 반투명하게 보이고, 적으면 그 근처로 지도를 옮긴다 */
+  .addrsearch { position: relative; margin-bottom: 8px; }
+  .addrsearch input { width: 100%; height: 48px; padding: 0 14px 0 40px; border: 1.5px solid var(--line); border-radius: 8px; font: inherit; font-size: 16px; color: var(--ink); background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'%3E%3Ccircle cx='7.5' cy='7.5' r='5.5' fill='none' stroke='%235F646E' stroke-width='2'/%3E%3Cpath d='M12 12 L16 16' stroke='%235F646E' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat 13px center; }
+  .addrsearch input::placeholder { color: var(--ink); opacity: .45; }
+  .addrsearch input:focus { outline: 3px solid var(--ink); outline-offset: 1px; }
+  .addrsearch ul { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 4px; list-style: none; background: #fff; border: 1.5px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.12); }
+  .addrsearch li button { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: 6px; background: none; font: inherit; cursor: pointer; }
+  .addrsearch li button:hover, .addrsearch li button:focus-visible { background: var(--soft); }
+  .addrsearch li small { display: block; color: var(--muted); font-size: 14px; }
+  .addrsearch .none { padding: 8px 10px; color: var(--muted); font-size: 15px; }
+  .map-found { width: 72px; height: 72px; border: 3px dashed rgba(27, 34, 51, .55); border-radius: 50%; background: rgba(27, 34, 51, .06); pointer-events: none; }
+
+  /* 아래에서 올라오는 판. 자판이 올라오면 그 위에 앉는다 */
+  .sheet { position: fixed; left: 0; right: 0; bottom: var(--kb); z-index: 25; background: #fff; border-top: 2.5px solid var(--ink); border-radius: 12px 12px 0 0; padding: 12px 16px var(--safe-b); max-height: calc(100vh - 96px); max-height: calc(100dvh - var(--kb) - 96px); overflow-y: auto; overscroll-behavior: contain; }
+  .sheet .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .sheet h2 { font-size: 20px; font-weight: 700; }
+  .close { width: 44px; height: 44px; display: grid; place-items: center; margin-right: -8px; background: none; border: 0; border-radius: 6px; }
+  fieldset { border: 0; padding: 0; min-width: 0; }
+  legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .opt { display: grid; grid-template-columns: 24px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); min-height: 48px; cursor: pointer; }
+  .opt input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--ink); }
+  /* 쓰레기통에 버릴 수 있는 것: 나란히 놓인 세 단추. 고른 것은 테두리와 바탕, 굵기로 드러낸다(색만으로 가르지 않는다) */
+  .chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; border: 0; padding: 0; margin: 0 0 4px; }
+  .chips label { position: relative; cursor: pointer; }
+  .chips input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .chips span { display: grid; place-items: center; min-height: 48px; border: 1.5px solid var(--line); border-radius: 6px; font-size: 16px; padding: 0 4px; text-align: center; }
+  .chips input:checked + span { border: 2px solid var(--ink); font-weight: 700; background: #F1F3F6; }
+  .chips input:focus-visible + span { outline: 3px solid #1A5FB4; outline-offset: 2px; }
+  .card .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .card .acts .btn { min-height: 44px; font-size: 16px; }
+  .opt b { font-weight: 600; display: block; }
+  .opt span { font-size: 15px; color: var(--muted); display: block; }
+  .err { color: var(--red); font-size: 15px; font-weight: 600; margin: 4px 0; display: flex; gap: 6px; align-items: flex-start; }
+  .err svg { flex: none; margin-top: 3px; }
+  .near { background: var(--soft); border-radius: 6px; padding: 8px 12px; font-size: 15px; margin: 8px 0 0; }
+  .lab { display: flex; justify-content: space-between; align-items: baseline; font-weight: 600; margin: 12px 0 4px; }
+  .lab span { font-weight: 400; color: var(--muted); font-size: 15px; }
+  .lab span.over { color: var(--red); font-weight: 600; }
+  textarea { display: block; width: 100%; height: 72px; border: 2px solid var(--ink); border-radius: 6px; padding: 8px 12px; resize: none; }
+  .note { font-size: 15px; color: var(--muted); margin: 8px 0 12px; }
+  /* 지도의 표시를 눌렀을 때 아래에 뜨는 칸 */
+  .card { position: relative; margin-bottom: 12px; padding-right: 44px; font-size: 16px; }
+  .card b { display: block; font-size: 18px; font-weight: 700; }
+  .card .memo { margin: 4px 0; padding: 8px 12px; background: var(--soft); border-radius: 6px; overflow-wrap: anywhere; }
+  .card .sub { color: var(--muted); font-size: 15px; }
+  .card .sub.recur b, .card .sub.old b { display: inline; font-size: inherit; color: var(--ink, #1B2233); } .card .sub.old { color: #9A3B00; } .card .sub.old b { color: #9A3B00; }
+  .card .close { position: absolute; right: -8px; top: -8px; }
+  .card .btn { margin-top: 8px; min-height: 44px; font-size: 16px; width: auto; }
+  .fixname { background: var(--soft); border-radius: 6px; padding: 8px 12px; margin: 4px 0 0; font-weight: 600; }
+  .lab em { font-style: normal; }
+  /* 처음 여는 기기에 묻는 창. 뒤 화면을 어둡게 가리고 화면 가운데에 띄운다.
+     어둡기 32%는 Material Design의 값이다 (material-web dialog의 .scrim { opacity: 32% }, 2026-12-02 확인) */
+  /* 제보할 것 고르기(2026-12-03 사용자 요청: 제보하기를 누르면 무엇을 제보할지 먼저 고른다) */
+  .choose { position: fixed; inset: 0; z-index: 40; display: grid; place-items: end center; background: rgba(0, 0, 0, .32); }
+  .choose .box { width: 100%; max-width: 480px; background: #fff; border-radius: 16px 16px 0 0; padding: 20px 16px calc(16px + var(--safe-b, 0px)); }
+  .choose h2 { font-size: 20px; margin: 0 0 4px; } .choose p { margin: 0 0 12px; color: var(--muted); font-size: 15px; }
+  .choose .pick { display: flex; width: 100%; align-items: center; gap: 12px; text-align: left; padding: 12px; margin-top: 8px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; font: inherit; cursor: pointer; }
+  .choose .pick img { width: 38px; height: 40px; flex: none; } .choose .pick b { display: block; font-size: 17px; } .choose .pick span span { color: var(--muted); font-size: 14px; }
+  .choose .pick:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  body:not([data-mode="choose"]) #choose { display: none; }
+  /* 자리 맞추기: 고른 종류의 그림이 반투명하게 지도 가운데에 뜬다 */
+  .aim.kindpin { width: 42px; height: 44px; opacity: .6; }
+  .finder li { list-style: none; } .finder ol { padding: 0; margin: 8px 0 0; } .finder button { display: block; width: 100%; text-align: left; padding: 10px 12px; margin-top: 6px; border: 1.5px solid var(--line); border-radius: 8px; background: #fff; font: inherit; cursor: pointer; }
+  .finder button b { display: inline; font-size: 16px; } .finder button small { display: block; color: var(--muted); font-size: 14px; } .finder .old { color: #9A3B00; }
+  .ask { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, .32); }
+  .ask .box { width: 100%; max-width: 360px; background: #fff; border-radius: 12px; padding: 24px; }
+  .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pick .btn { min-height: 44px; font-size: 16px; padding: 6px 8px; }
+  .photobox { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: start; }
+  .photobox img { width: 96px; height: 96px; object-fit: cover; border-radius: 6px; border: 1.5px solid var(--line); }
+  .photobox p { font-size: 15px; }
+  .photobox .warn { color: var(--red); font-weight: 600; }
+  .photobox .btn { min-height: 40px; font-size: 15px; width: auto; margin-top: 6px; }
+  .card .photo { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 6px; margin: 6px 0 4px; background: var(--soft); }
+  /* 사진에서 가릴 곳을 확인하는 화면. 화면 전체를 덮는다 */
+  .cover { position: fixed; inset: 0; z-index: 50; background: #161C2C; color: #fff; display: grid; grid-template-rows: auto 1fr auto; height: 100vh; height: 100dvh; }
+  .cover .head { padding: calc(12px + var(--safe-t)) 16px 8px; }
+  .cover h2 { font-size: 20px; font-weight: 700; }
+  .cover p { font-size: 15px; margin-top: 4px; opacity: .9; }
+  .cover #coverInfo { font-weight: 600; opacity: 1; }
+  /* 도는 표시(2026-12-04). 0.6초 뒤에 나타난다: KRDS "안정적으로 1초 미만의 시간이 걸리는 경우 스피너를 사용하지 않는다". 글자색을 따라 바탕과의 대비가 글자와 같다 */
+  .spin { display: inline-block; width: 15px; height: 15px; margin-right: 8px; vertical-align: -2px; border: 2.5px solid currentColor; border-right-color: transparent; border-radius: 50%; opacity: 0; animation: spin .8s linear infinite, spinShow 0s linear .6s forwards; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes spinShow { to { opacity: 1; } }
+  .busy { margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--ink); }
+  .cover .stage { min-height: 0; display: grid; place-items: center; padding: 8px; }
+  /* touch-action: none 이어야 손가락으로 문지를 때 브라우저가 화면을 끌거나 확대하지 않는다 */
+  .cover canvas { max-width: 100%; max-height: 100%; touch-action: none; border-radius: 4px; background: #000; }
+  .cover .foot { background: #fff; padding: 12px 16px var(--safe-b); }
+  .cover .three { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; }
+  .cover .three .btn { width: auto; }
+  .btn:disabled { opacity: .45; }
+  .ask h2 { font-size: 20px; font-weight: 700; }
+  .ask p { font-size: 16px; color: var(--muted); margin: 8px 0 20px; }
+  .ask .btn + .btn { margin-top: 8px; }
+  .done h2 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+  .done p { font-size: 16px; color: var(--muted); margin-bottom: 12px; }
+
+  /* 지도 안에 그리는 것 (map.js가 만든다) */
+  /* 같은 자리의 공공 쓰레기통 수(2026-12-04). 쓰레기통 표시와 같은 남색, 흰 테두리로 지도 위에서 떨어져 보이게 */
+  .map-count { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #34479E; color: #fff; border: 2px solid #fff; font-size: 12px; font-weight: 700; line-height: 16px; text-align: center; pointer-events: none; }
+  .pblist { margin: 6px 0 4px 18px; padding: 0; } .pblist li { margin: 2px 0; }
+  details.more > summary { display: block; text-align: right; list-style: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--muted); padding: 6px 2px; min-height: 32px; }
+  details.more > summary::-webkit-details-marker { display: none; } details.more > summary::after { content: '더 보기'; } details.more[open] > summary::after { content: '접기'; }
+  .map-me { width: 18px; height: 18px; background: #34479E; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px #34479E; pointer-events: none; }
+  .map-ring { width: 56px; height: 56px; margin-top: -22px; border: 3px solid var(--red); border-radius: 50%; pointer-events: none; }
+  .pop { font-family: Pretendard, "Malgun Gothic", sans-serif; font-size: 14px; line-height: 1.5; padding: 10px 14px 16px; width: 270px; color: #1B2233; white-space: normal; }
+  .pop div { margin-top: 2px; }
+  .pop b { font-size: 15px; }
+
+  /* 계정 판: 로그인, 닉네임 정하기, 메뉴, 내 제보. 지도를 보는 상태에서만 뜬다 */
+  .acct { z-index: 26; }
+  /* 로그인 단추: 회사의 공식 규칙대로. 카카오 #FEE500·글자 85% 검정·모서리 12px(카카오 디자인 가이드), 네이버 지정 녹색 #03A94D·흰 N(네이버 버튼 가이드).
+     두 단추는 같은 크기로, 카카오를 위에 둔다(근거: 문서/로그인_수단_조사.html). 네이버 N은 검수 전에 버튼 가이드의 공식 파일로 바꾼다 */
+  .btn.kakao, .btn.naver { display: flex; justify-content: center; align-items: center; gap: 8px; border-radius: 12px; }
+  .btn.kakao { background: #FEE500; border-color: #FEE500; color: rgba(0, 0, 0, .85); }
+  .btn.naver { background: #03A94D; border-color: #03A94D; color: #fff; margin-top: 8px; }
+  .login-tip { font-size: 15px; color: var(--muted); margin: 8px 0 0; }
+  .field { display: block; width: 100%; min-height: 48px; border: 2px solid var(--ink); border-radius: 6px; padding: 8px 12px; }
+  .check { display: grid; grid-template-columns: 24px 1fr auto; gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); min-height: 48px; cursor: pointer; }
+  .check input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--ink); }
+  .check b { font-weight: 600; display: block; }
+  .check span span { font-size: 15px; color: var(--muted); display: block; }
+  .check .more { font-size: 15px; color: #34479E; font-weight: 600; text-decoration: underline; padding: 2px 0; background: none; border: 0; }
+  .menu button { display: block; width: 100%; text-align: left; padding: 12px 0; min-height: 48px; border: 0; border-top: 1px solid var(--line); background: none; font-weight: 600; }
+  .menu button span { display: block; font-weight: 400; font-size: 15px; color: var(--muted); }
+  .menu button:disabled { color: var(--muted); cursor: default; }
+  .menu .danger { color: var(--red); }
+  .item { padding: 12px 0; border-top: 1px solid var(--line); }
+  .item .line1 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .item .line1 b { font-size: 17px; font-weight: 700; }
+  .item .meta { color: var(--muted); font-size: 15px; }
+  .item .memo { margin: 4px 0; padding: 6px 10px; background: var(--soft); border-radius: 6px; font-size: 15px; overflow-wrap: anywhere; }
+  .state { flex: none; font-size: 14px; font-weight: 600; padding: 2px 8px; border-radius: 4px; border: 1.5px solid currentColor; color: var(--muted); }
+  .state.ok { color: #12766B; }
+  .item .acts { display: flex; justify-content: space-between; align-items: center; margin-top: 4px; }
+  .sw { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 15px; }
+  .sw i { position: relative; width: 40px; height: 24px; border-radius: 12px; background: #B9BEC7; flex: none; }
+  .sw i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .sw[aria-checked="true"] i { background: #12766B; }
+  .sw[aria-checked="true"] i::after { left: 19px; }
+  .del { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--red); font-size: 15px; font-weight: 600; }
+  .card .who { font-size: 15px; font-weight: 600; margin-top: 4px; }
+  .card .who.off { color: var(--muted); font-weight: 400; }
+  .ask ul { font-size: 15px; color: var(--muted); padding-left: 18px; margin: 0 0 20px; }
+  .btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
+  .shown { margin-top: 12px; }
+  /* 개인정보 안내 상자: 동의 체크가 아니라 읽고 확인하는 글이다 */
+  .notice-box { margin-top: 8px; padding: 12px 14px; background: var(--soft); border-radius: 6px; font-size: 15px; }
+  .notice-box b { display: block; font-weight: 600; margin-bottom: 4px; font-size: 16px; }
+  .notice-box ul { margin: 0 0 6px; padding-left: 18px; }
+  .notice-box li { margin: 2px 0; }
+  .notice-box > span { color: var(--muted); }
+  .legal-links { font-size: 14px; color: var(--muted); margin: 8px 0 0; }
+  .legal-links a { color: var(--muted); text-decoration: underline; }
+  .bar-links { text-align: center; margin-top: 6px; }
+  /* 문의함과 삭제 요청 (inquiry.js가 채운다) */
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--red); margin-left: 4px; vertical-align: 1px; }
+  .bub { padding: 8px 12px; border-radius: 6px; font-size: 15px; margin-top: 8px; overflow-wrap: anywhere; white-space: pre-line; }
+  .bub.me { background: var(--soft); margin-left: 24px; }
+  .bub.op { border: 1.5px solid var(--ink); margin-right: 24px; }
+  .bub small { display: block; color: var(--muted); font-size: 14px; }
+  .code { font-family: Consolas, "Courier New", monospace; font-size: 22px; font-weight: 700; letter-spacing: .06em; border: 2px dashed var(--ink); border-radius: 6px; padding: 10px; text-align: center; margin: 8px 0; user-select: all; }
+  .inq-row { display: block; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); }
+  .state.no { color: var(--red); }
+  .linkbtn { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; font-size: 14px; }
+  .card .tdlink { display: inline-block; min-height: 44px; margin-top: 4px; padding: 0; background: none; border: 0; color: #34479E; font-size: 15px; font-weight: 600; text-decoration: underline; }
+  .card .tdclosed { margin-top: 6px; }
+  .tdbox { margin: 4px 0 8px; }
+  .tdbox textarea { height: 64px; }
+  .btn.small { display: inline-block; width: auto; min-height: 40px; margin-top: 8px; font-size: 15px; }
+  textarea.tall { height: 120px; }
+  .tdtarget { background: var(--soft); border-radius: 6px; padding: 8px 12px; font-size: 15px; margin: 4px 0 8px; overflow-wrap: anywhere; }
+  .tdtarget b { display: block; font-size: 16px; }
+  .saved { margin-top: 16px; }
+  .saved .row1 { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .saved .row1 span { font-family: Consolas, "Courier New", monospace; font-weight: 700; letter-spacing: .04em; }
+
+  /* 위쪽 띠의 메뉴 단추: 세 줄 그림 + 로그인 / 닉네임 */
+  .chip { display: inline-flex; align-items: center; gap: 6px; }
+  .chip svg { flex: none; }
+  .chip .t { overflow: hidden; text-overflow: ellipsis; }
+  /* 오른쪽에서 나오는 메뉴. 로그인하지 않아도 열린다(처리방침과 삭제 요청을 로그인 없이 찾게) */
+  .drawer-scrim { position: fixed; inset: 0; z-index: 35; background: rgba(0, 0, 0, .32); }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 36; width: min(320px, 86vw); background: #fff; border-left: 2.5px solid var(--ink); padding: calc(8px + var(--safe-t)) 16px var(--safe-b); overflow-y: auto; overscroll-behavior: contain; }
+  .drawer .head { display: flex; justify-content: space-between; align-items: center; min-height: 48px; }
+  .drawer h2 { font-size: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer .grp { border-top: 1.5px solid var(--line); margin-top: 8px; padding-top: 4px; }
+  .drawer .grp > :is(button, a) { display: block; width: 100%; text-align: left; padding: 10px 0; min-height: 48px; border: 0; background: none; font-size: 17px; font-weight: 600; color: var(--ink); text-decoration: none; }
+  .drawer .grp > :is(button, a) span { display: block; font-weight: 400; font-size: 15px; color: var(--muted); }
+  .drawer .grp > a.privacy { font-weight: 700; }
+  .drawer .grp > .danger { color: var(--red); }
+  .drawer .btn.kakao { margin: 8px 0 4px; }
+  .drawer .note { margin: 4px 0 8px; }
+  /* 삭제할 제보 고르기: 위에 검은 띠, 아래 띠는 숨긴다 */
+  .pickbar { top: 0; padding: calc(10px + var(--safe-t)) 16px 10px; background: var(--ink); color: #fff; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .pickbar b { font-weight: 600; display: block; }
+  .pickbar small { display: block; font-size: 15px; opacity: .85; }
+  .pickbar button { flex: none; min-height: 44px; padding: 4px 14px; border: 2px solid #fff; border-radius: 6px; background: none; color: #fff; font-weight: 600; }
+  body[data-mode="pick"] .zoom { top: calc(96px + var(--safe-t)); }
+  /* 확인 창: 두 단추를 같은 크기로. 묻는 말을 작은 글씨로 둘 때(치워졌어요·없어졌어요) */
+  .two.even { grid-template-columns: 1fr 1fr; align-items: stretch; } .two.even .btn { width: 100%; margin: 0 !important; }
+  #confirmTitle.small { font-size: 16px; font-weight: 600; color: var(--muted); text-align: center; margin: 4px 0 16px; }
+  /* 정보 칸: 사진 위의 "제보: 익명 · 2026년 12월 4일 접수", BEST 메모, 메모 작성 단추의 개수 */
+  .card .byline { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+  .card .best { margin: 10px 0 0; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 8px; font-size: 15px; overflow-wrap: anywhere; }
+  .card .best .tag { display: inline-block; font-size: 11px; font-weight: 700; color: #fff; background: var(--ink); border-radius: 4px; padding: 1px 6px; margin-right: 6px; vertical-align: 1px; letter-spacing: .04em; }
+  .card .best small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .memo-btn { display: inline-flex !important; align-items: center; justify-content: center; gap: 6px; }
+  .mcount { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--ink); color: #fff; font-size: 12px; font-weight: 700; line-height: 1; }
+  .mcount.none { background: none; color: var(--muted); padding: 0; font-weight: 600; font-size: 13px; }
+  .card .rpt { display: inline-block; margin-top: 8px; min-height: 32px; }
+  .card .state { margin-left: 6px; font-size: 13px; vertical-align: 2px; }
+  /* 마이페이지 맨 위: 로그인, 계정 번호, 닉네임 */
+  .kv { display: grid; grid-template-columns: 76px 1fr; gap: 8px 12px; align-items: baseline; font-size: 16px; margin: 4px 0 14px; padding: 12px 14px; background: var(--soft); border-radius: 8px; }
+  .kv dt { color: var(--muted); font-size: 15px; } .kv dd { margin: 0; font-weight: 600; } .kv dd .meta { font-weight: 400; font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .kv dd .btn.small { display: inline-block; width: auto; min-height: 30px; padding: 2px 10px; font-size: 14px; vertical-align: 1px; }
+  /* 장소 메모 목록 */
+  .mlist .mitem { border-top: 1px solid var(--line); padding: 10px 0; }
+  .mlist .mitem p { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  .mlist .mitem .meta { color: var(--muted); font-size: 13px; display: flex; gap: 10px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+  .like { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 10px; border: 1.5px solid var(--line); border-radius: 16px; background: #fff; font-size: 13px; font-weight: 600; }
+  .like[aria-pressed="true"] { border-color: var(--red); color: var(--red); }
+  /* 이 동네 배출 안내 띠(점으로 찍을 자료가 없는 동네). 누르면 정보 칸에 요일·시각과 문의처 */
+  .areastrip { display: block; width: 100%; text-align: left; margin: 0 0 10px; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; font-size: 14px; color: var(--muted); }
+  .areastrip b { display: block; color: var(--ink); font-size: 15px; } .areastrip span { display: block; }
+  #barBrowse.carding .areastrip { display: none; }
+  /* 계정 단추의 새 소식 수: 빨간 동그라미 가운데에 숫자 */
+  .chip { position: relative; overflow: visible; }
+  .badge { position: absolute; top: -9px; right: -9px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--red); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; line-height: 1; font-variant-numeric: tabular-nums; }
+  /* 지도 표시의 뜻: 두 쪽짜리 설명 창 */
+  .helpbox { max-width: 380px; }
+  .helpbox .head { display: flex; justify-content: space-between; align-items: center; margin: -8px -8px 4px 0; }
+  .hitem { padding: 14px 0; border-top: 1px solid var(--line); }
+  .hitem .hname { display: flex; align-items: center; gap: 10px; }
+  .hitem .hname img { width: 30px; height: 32px; flex: none; }
+  .hitem .hname b { font-size: 18px; font-weight: 700; }
+  .ask .hitem p { margin: 6px 0 0; font-size: 15px; color: var(--ink); }
+  .hnav { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; margin-top: 12px; }
+  .hnav .pg { font-size: 15px; color: var(--muted); text-align: center; min-width: 48px; }
+  .hnav .btn { min-height: 44px; }
+  .hnav .btn:disabled { visibility: hidden; }
+
+  /* 상태마다 보이는 것 */
+  body:not([data-mode="browse"]):not([data-mode="done"]) .top { display: none; }
+  body:not([data-mode="browse"]) :is(.searchbar, .mapctl, .mpanel) { display: none; }
+  body:not([data-mode="browse"]) #barBrowse,
+  body:not([data-mode="pick"]) #pickBar,
+  body:not([data-mode="aim"]) :is(.guide, .aim, .addr, #barAim),
+  body:not([data-mode="form"]) #sheet,
+  body:not([data-mode="done"]) #barDone,
+  body:not([data-mode="browse"]) #acct { display: none; }
+  .pcz { display: none; }
+  /* 마이페이지(2026-12-04): 휴대폰은 화면 전체. 차례는 프로필 → 내 활동 → 안내 → 계정(맨 아래). 배지는 한 줄에 하나(KRDS) */
+  .mypage { position: fixed; inset: 0; z-index: 22; background: #fff; display: flex; flex-direction: column; }
+  .mhead { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: var(--safe-t) 8px 0; border-bottom: 1px solid var(--line); flex: none; }
+  .mhead h2 { font-size: 19px; font-weight: 700; }
+  .mback { display: inline-flex; align-items: center; gap: 4px; min-width: 44px; height: 44px; padding: 0 8px; border: 0; background: none; font-size: 16px; font-weight: 600; }
+  .mbody { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: var(--safe-b); }
+  .mypad { padding: 16px; }
+  .myprof { padding: 20px 16px 16px; border-bottom: 8px solid var(--soft); }
+  .myprof b { display: block; font-size: 26px; font-weight: 700; } .myprof > span { color: var(--muted); font-size: 15px; }
+  .mysec { font-size: 14px; font-weight: 700; color: var(--muted); padding: 16px 16px 4px; }
+  .myrow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--line); background: #fff; font: inherit; font-size: 17px; color: var(--ink); text-align: left; text-decoration: none; cursor: pointer; }
+  .myrow > span:first-child { flex: 1; } .myrow small { color: var(--muted); font-size: 14px; } .myrow i { font-style: normal; color: var(--muted); font-size: 20px; }
+  .myrow.dim { color: var(--muted); font-size: 15px; min-height: 44px; }
+  .myid { color: var(--muted); font-size: 13px; padding: 12px 16px 24px; }
+  .mybadge { display: inline-block; padding: 2px 6px; border-radius: 2px; font-size: 13px; font-weight: 600; white-space: nowrap; line-height: 1.4; }
+  .b-wait { border: 1.5px solid var(--muted); color: var(--muted); } .b-on { background: #12766B; color: #fff; } .b-rej { background: var(--red); color: #fff; }
+  .b-hid { background: #C68A0A; color: var(--ink); border: 1.5px solid var(--ink); } .b-end { background: var(--soft); color: var(--muted); }
+  .mytabs { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .mytab { flex: none; min-height: 36px; padding: 0 10px; border: 1.5px solid var(--line); border-radius: 6px; background: #fff; font: inherit; font-size: 14px; font-weight: 600; }
+  .mytab.on { border: 2px solid var(--ink); background: var(--ink); color: #fff; }
+  .myitem { display: block; width: 100%; padding: 14px 16px; border: 0; border-bottom: 1px solid var(--line); background: #fff; font: inherit; color: var(--ink); text-align: left; }
+  button.myitem { cursor: pointer; }
+  .myitem .t { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 17px; }
+  .myitem .s { display: block; color: var(--muted); font-size: 14px; margin-top: 4px; } .myitem .m { display: block; font-size: 15px; margin-top: 4px; }
+  .myitem .acts2 { display: flex; gap: 16px; margin-top: 6px; } .linkbtn.danger { color: var(--red); }
+  .mysteps { display: flex; list-style: none; margin: 16px 0; padding: 0; }
+  .mysteps li { flex: 1; text-align: center; font-size: 13px; color: var(--muted); padding-top: 22px; position: relative; }
+  .mysteps li::before { content: ''; position: absolute; top: 4px; left: 50%; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--line); background: #fff; z-index: 1; }
+  .mysteps li::after { content: ''; position: absolute; top: 10px; left: 50%; right: -50%; height: 2px; background: var(--line); }
+  .mysteps li:last-child::after { display: none; }
+  .mysteps li.done::before { background: var(--ink); border-color: var(--ink); } .mysteps li.now { color: var(--ink); font-weight: 700; } .mysteps li.now::before { background: #12766B; border-color: #12766B; }
+  .mydetail { border: 0; padding: 0; margin: 8px 0 16px; }
+  .myphoto { margin: 0 0 12px; } .myphoto img { display: block; width: 100%; max-height: 260px; object-fit: cover; border-radius: 6px; }
+  .mydetail .line1 { display: none; }
+  .mydetail .acts { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 8px; }
+
+  /* ---------- PC 화면 (2026-12-04, 사용자: "PC버전으로 보는데 모바일과 디자인 차이가 없고" / 스케치 sketch/pc-layout.html) ----------
+     창 너비 1024px 이상(KRDS의 PC 구간)에서만. 왼쪽 360px 패널에 머리 줄, 지역 찾기, 단추, 동네 안내, 필터, 정보 칸, 제보 판을 모으고 나머지는 지도.
+     카카오맵·네이버 지도의 왼쪽 패널(390px)을 참고했다(참고자료/사용후_개선_조사/PC_화면/). 색·선·글꼴·표시 모양·문구·화면 흐름은 휴대폰과 같다. */
+  @media (min-width: 1024px) {
+    :root { --pw: 360px; }
+    body::before { content: ''; position: fixed; left: 0; top: 0; bottom: 0; width: var(--pw); background: #fff; border-right: 2.5px solid var(--ink); z-index: 14; }
+    #map { left: var(--pw); width: calc(100% - var(--pw)); }
+    .bar.top { right: auto; width: var(--pw); padding: 14px 20px; border-bottom: 1px solid var(--line); }
+    .bar.top b { font-size: 24px; }
+    .searchbar { right: auto; width: var(--pw); top: 64px; padding: 16px 20px 0; pointer-events: auto; }
+    .sbox { border-radius: 6px; box-shadow: none; height: 44px; }
+    .mapctl { left: calc(var(--pw) + 16px); top: 16px; } #btnFilter { display: none; }
+    body.panel-open .mapctl { display: grid; }
+    #legendPanel { left: calc(var(--pw) + 16px); top: 16px; right: auto; width: 320px; }
+    body.panel-open .searchbar { display: block; }
+    /* 지도를 볼 때의 패널: 단추 → 동네 안내 → 필터(늘 펼침) → 정보 칸, 맨 아래 처리방침 */
+    #barBrowse { top: 136px; bottom: 0; right: auto; width: var(--pw); border-top: 0; padding: 16px 20px 16px; overflow-y: auto; z-index: 15; background: transparent; }
+    #barBrowse .inner { max-width: none; min-height: 100%; display: flex; flex-direction: column; gap: 16px; }
+    #barBrowse .two { order: 1; grid-template-columns: 1fr 1fr; } #barBrowse .two .btn { width: 100%; }
+    #barBrowse #btnReport { order: -1; }
+    #barBrowse .areastrip { order: 2; margin: 0; }
+    #barBrowse #filterPanel { order: 3; position: static; max-width: none; border: 0; box-shadow: none; padding: 0; border-radius: 0; }
+    #barBrowse #filterPanel .pclose { display: none; }
+    #barBrowse .card { order: 4; margin: 0; }
+    #barBrowse .bar-links { order: 5; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
+    #barBrowse.carding #filterPanel, #barBrowse.carding .areastrip { display: none; }
+    #barBrowse.carding .card { max-height: none; overflow: visible; }
+    #barBrowse.carding :is(.two) { display: none; }
+    /* 지도 단추: 오른쪽 아래에 확대, 축소, 내 위치 */
+    .zoom { right: 24px; bottom: 32px; border-radius: 6px; border: 2px solid var(--ink); box-shadow: none; }
+    .zoom .pcz { display: grid; place-items: center; font-size: 24px; font-weight: 600; border-bottom: 1px solid var(--line); }
+    .notice { left: calc(var(--pw) + 16px); right: 16px; top: 16px; max-width: 640px; }
+    /* 자리 맞추기: 안내 띠는 지도 위, 핀과 주소는 지도 영역의 가운데, 취소·정하기는 패널 아래 */
+    .bar.guide { left: 0; right: auto; width: var(--pw); padding: 20px; }   /* 안내는 패널 위쪽에 두어 지도를 가리지 않는다 */
+    .aim, .addr { left: calc(var(--pw) + (100% - var(--pw)) / 2); }
+    .bar.bottom { left: 0; right: auto; width: var(--pw); border-top: 1px solid var(--line); }
+    #barAim .inner, #barDone .inner { max-width: none; }
+    /* 제보 판과 고르는 창: 패널 자리를 채운다 */
+    .sheet { left: 0; right: auto; width: var(--pw); top: 0; bottom: 0; max-height: none; border-top: 0; border-right: 2.5px solid var(--ink); border-radius: 0; padding: 20px; }
+    .bar.pickbar { left: var(--pw); }
+    /* 마이페이지: 왼쪽 패널 자리(카카오맵 PC의 MY처럼 지도는 그대로) */
+    .mypage { right: auto; width: var(--pw); border-right: 2.5px solid var(--ink); }
+    .mhead { padding: 6px 12px 0; min-height: 64px; }
+  }
+</style>
+</head>
+<body data-mode="browse">
+
+<div id="map" aria-label="경산시 하양읍 지도"></div>
+
+<header class="bar top"><b>어디쓰<small id="areaName"></small></b><button class="chip" id="btnAccount" type="button" aria-haspopup="dialog" aria-controls="drawer" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 4 H16 M2 9 H16 M2 14 H16" stroke="#1B2233" stroke-width="2"/></svg><span class="t" id="chipText">로그인</span><span class="badge" id="badge" hidden></span></button></header>
+<!-- 지역 검색(2026-12-04 사용자 요청): 머리 줄 바로 아래. 누르면 시·도 → 시·군·구를 고르는 칸이 열린다. 적은 글자는 휴대폰 안의 목록에서만 찾는다 -->
+<div class="searchbar" id="searchBar"><button type="button" class="sbox" id="btnRegion" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="7.5" cy="7.5" r="5.5" fill="none" stroke="#5F646E" stroke-width="2"/><path d="M12 12 L16 16" stroke="#5F646E" stroke-width="2" stroke-linecap="round"/></svg><span>시·군·구로 지역 찾기</span></button></div>
+<!-- 필터와 아이콘 설명. 누르면 검색창과 이 단추들이 잠시 숨고, 검색창이 있던 자리에 칸이 붙어 열린다. 지도를 누르면 닫힌다 -->
+<div class="mapctl" id="mapCtl">
+  <button type="button" class="ctl" id="btnFilter" aria-haspopup="dialog" aria-controls="filterPanel"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3 H14 L9.5 8.5 V13 L6.5 14.5 V8.5 Z" fill="none" stroke="#1B2233" stroke-width="1.8" stroke-linejoin="round"/></svg>필터<i class="fdot" id="filterDot" hidden></i></button>
+  <button type="button" class="ctl round" id="btnLegend" aria-label="아이콘 설명" aria-haspopup="dialog" aria-controls="legendPanel"><i aria-hidden="true">?</i></button>
+</div>
+<!-- 지도 표시의 이름은 "○○ 장소"로 맞춘다. 누가 정했는지(공식/주민)와 상태(가려 둠)가 앞말이다 -->
+<div class="mpanel" id="filterPanel" role="dialog" aria-labelledby="filterTitle" hidden>
+  <div class="phead"><b id="filterTitle" tabindex="-1">필터</b><button type="button" class="pclose" id="btnFilterClose">닫기<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 9.5 L7 4.5 L12 9.5" fill="none" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+  <p class="psub">체크를 풀면 그 표시가 지도에서 숨습니다.</p>
+  <label class="frow"><input type="checkbox" data-layer="official" checked><img src="markers/bag-official.svg" alt="">공식 배출 장소</label>
+  <label class="frow"><input type="checkbox" data-layer="dumping" checked><img src="markers/bag-dumping.svg" alt="">무단투기 장소</label>
+  <label class="frow"><input type="checkbox" data-layer="spot" checked><img src="markers/bag-spot.svg" alt="">비공식 배출 장소</label>
+  <label class="frow"><input type="checkbox" data-layer="bin" checked><img src="markers/bin.svg" alt="">쓰레기통 장소</label>
+  <label class="frow"><input type="checkbox" data-layer="binPublic" checked><img src="markers/bin-public.svg" alt="">공공 쓰레기통</label>
+</div>
+<div class="mpanel" id="legendPanel" role="dialog" aria-labelledby="legendTitle" hidden>
+  <div class="phead"><b id="legendTitle" tabindex="-1">아이콘 설명</b><button type="button" class="pclose" id="btnLegendClose">닫기<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 9.5 L7 4.5 L12 9.5" fill="none" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+  <div class="lrow"><img src="markers/bag-official.svg" alt="">공식 배출 장소</div>
+  <div class="lrow"><img src="markers/bag-dumping.svg" alt="">무단투기 장소</div>
+  <div class="lrow"><img src="markers/bag-spot.svg" alt="">비공식 배출 장소</div>
+  <div class="lrow"><img src="markers/bin.svg" alt="">쓰레기통 장소</div>
+  <div class="lrow"><img src="markers/bin-public.svg" alt="">공공 쓰레기통 <small>(지자체 자료)</small></div>
+  <div class="lrow"><img src="markers/bag-hidden.svg" alt="">가려 둔 장소</div>
+  <div class="pfoot"><button type="button" class="more" id="btnHelp" aria-haspopup="dialog">설명</button></div>
+</div>
+<!-- 지역 고르기. 시·도를 고른 뒤 시·군·구를 고른다. 고르면 그 이름 하나만 카카오에 물어 지도를 옮긴다(받은 좌표는 저장하지 않는다) -->
+<div class="regionp" id="regionPanel" role="dialog" aria-modal="true" aria-labelledby="regionTitle" hidden>
+  <div class="rhead"><b id="regionTitle" tabindex="-1">지역 찾기</b><button class="close" id="btnRegionClose" type="button" aria-label="닫기"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3 L17 17 M17 3 L3 17" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+  <input class="rinput" id="regionInput" type="search" autocomplete="off" placeholder="시·군·구 이름 (예: 수성구)" aria-label="시·군·구 이름으로 거르기">
+  <div class="rtabs"><button type="button" id="btnRegionSido">시·도</button><span id="regionSidoName"></span></div>
+  <div class="rgrid" id="regionList"></div>
+  <p class="psub">제보는 지금 경산시 하양읍에서만 받고 있습니다.</p>
+</div>
+<div class="bar pickbar" id="pickBar"><div><b>신고할 제보를 누르세요</b><small>빨강, 노랑 봉투와 남색 쓰레기통만 고를 수 있습니다</small></div><button type="button" id="btnPickCancel">그만두기</button></div>
+<div class="zoom"><button type="button" class="pcz" id="btnZoomPlus" aria-label="확대">+</button><button type="button" class="pcz" id="btnZoomMinus" aria-label="축소">−</button><button type="button" id="btnMe" class="me" aria-label="내 위치로"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="6" fill="none" stroke="#1B2233" stroke-width="2"/><circle cx="11" cy="11" r="2" fill="#1B2233"/><path d="M11 1 V4 M11 18 V21 M1 11 H4 M18 11 H21" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+<div class="notice" id="notice" role="alert" hidden></div>
+
+<div class="bar bottom" id="barBrowse"><div class="inner">
+  <button type="button" class="areastrip" id="areaStrip" hidden></button>
+  <div class="card" id="card" hidden><div id="cardBody" aria-live="polite"></div><button class="btn" id="btnCardAction" type="button" hidden></button><button class="close" id="btnCardClose" type="button" aria-label="닫기"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3 L17 17 M17 3 L3 17" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+  <div class="two"><button class="btn" id="btnFind" type="button">쓰레기통 찾기</button><button class="btn main" id="btnReport" type="button">제보하기</button></div>
+  <!-- 로그인하지 않아도 첫 화면에서 바로 찾게 둔다 (작성지침: 로그인 여부와 상관없이 쉽게 확인) -->
+  <!-- 처리방침만 첫 화면에 둔다. 작성지침(2025.4) p.18: 웹은 "로그인 여부와 상관없이 … 첫 화면에서 바로 찾을 수 있도록",
+       메뉴 안에만 두는 것은 "앱의 경우"에 허용. p.82: 굵기 등으로 이용약관과 구분. 이용약관과 삭제 요청 결과 보기는 오른쪽 메뉴로 옮겼다 -->
+  <p class="legal-links bar-links"><a href="privacy.html" style="font-weight:700">개인정보 처리방침</a></p>
+</div></div>
+
+
+<!-- 오른쪽 메뉴. 위쪽 띠의 메뉴 단추(로그인 / 닉네임)로 연다. data-show: out(로그인 전), new(로그인했지만 닉네임 전), in(닉네임까지 정함) -->
+<div class="drawer-scrim" id="drawerScrim" hidden></div>
+<nav class="drawer" id="drawer" aria-labelledby="drawerTitle" hidden>
+  <div class="head"><h2 id="drawerTitle" tabindex="-1">어디쓰</h2>
+    <button class="close" id="btnDrawerClose" type="button" aria-label="메뉴 닫기"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3 L17 17 M17 3 L3 17" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+  <div data-show="out">
+    <button class="btn kakao" id="btnDrawerKakao" type="button"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5C5.3 2.5 1.5 5.5 1.5 9.2c0 2.4 1.6 4.5 4 5.7l-1 3.6 4.1-2.7c.5.1.9.1 1.4.1 4.7 0 8.5-3 8.5-6.7S14.7 2.5 10 2.5z" fill="#000"/></svg>카카오 로그인</button>
+    <button class="btn naver" id="btnDrawerNaver" type="button"><img src="naver-n.png" width="16" height="16" alt="">네이버 로그인</button>
+    <p class="login-tip">· 제보와 문의는 로그인 후 이용 가능합니다.<br>· 지도 이용은 로그인 없이 가능합니다.</p>
+  </div>
+  <div class="grp" data-show="new"><button type="button" id="btnDrawerNick">닉네임 정하기<span>제보하려면 어디쓰에서 쓸 닉네임을 정합니다</span></button></div>
+  <div class="grp" data-show="in">
+    <button type="button" id="btnMine">마이페이지<span id="mineCount">내 제보, 내 장소 메모, 닉네임</span></button>
+    <button type="button" id="btnInq">운영자에게 문의<span id="inqNote">문의를 보내고 답을 봅니다. 개인정보 요청도 여기서 합니다</span></button>
+  </div>
+  <!-- 신고하기와 그 결과(2026-12-04): 로그인한 뒤에만 보인다. 결과는 문의함에 온다 -->
+  <div class="grp" data-show="in">
+    <button type="button" id="btnTakedown">신고하기<span>지도에서 제보를 골라 신고합니다. 결과는 문의함에 옵니다</span></button>
+  </div>
+  <div class="grp">
+    <a href="privacy.html" class="privacy">개인정보 처리방침</a>
+    <a href="terms.html">이용약관</a>
+    <a href="bin-sources.html">공공 자료 출처</a>
+  </div>
+  <div class="grp" data-show="new in">
+    <button type="button" id="btnRename" data-show="never">닉네임 바꾸기<span id="nickNow"></span></button>
+    <button type="button" id="btnLogout">로그아웃</button>
+    <button type="button" id="btnLeave" class="danger" data-show="never">탈퇴</button>
+  </div>
+</nav>
+
+<!-- 지도 표시의 뜻. 범례의 ? 단추로 연다. 두 쪽 -->
+<div class="ask" id="help" hidden><div class="box helpbox" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="head"><h2 id="helpTitle" tabindex="-1">지도 표시의 뜻</h2>
+    <button class="close" id="btnHelpClose" type="button" aria-label="닫기"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3 L17 17 M17 3 L3 17" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+  <div class="hpage" id="helpPage1">
+    <div class="hitem"><div class="hname"><img src="markers/bag-official.svg" alt=""><b>공식 배출 장소</b></div>
+      <p>지자체가 정한 생활쓰레기 배출 장소입니다. 누르면 버리는 요일과 시간이 보입니다. 자리가 틀렸으면 "위치가 틀려요"로 알려 주세요.</p></div>
+    <div class="hitem"><div class="hname"><img src="markers/bag-dumping.svg" alt=""><b>무단투기 장소</b></div>
+      <p>버리면 안 되는 곳에 쓰레기가 버려져 있다고 주민이 알린 곳입니다. 확인을 거쳐 지도에 올라갑니다.</p></div>
+  </div>
+  <div class="hpage" id="helpPage2" hidden>
+    <div class="hitem"><div class="hname"><img src="markers/bag-spot.svg" alt=""><b>비공식 배출 장소</b></div>
+      <p>공식 배출 장소는 아니지만 쓰레기를 내놓으면 실제로 수거해 가는 곳이라고 주민이 알린 곳입니다.</p></div>
+    <div class="hitem"><div class="hname"><img src="markers/bag-hidden.svg" alt=""><b>가려 둔 장소</b></div>
+      <p>신고가 들어와 잠시 가려 둔 제보입니다. 30일 안에 확인해 지우거나 다시 보이게 합니다.</p></div>
+  </div>
+  <div class="hpage" id="helpPage3" hidden>
+    <div class="hitem"><div class="hname"><img src="markers/bin.svg" alt=""><b>쓰레기통 장소</b></div>
+      <p>길에 놓여 지나가는 누구나 쓸 수 있는 공공 쓰레기통이 있다고 주민이 알린 곳입니다. 찾아갈 수 있게 알린 자리 그대로 표시합니다. 집이나 가게의 통, 의류 수거함은 올리지 않습니다.</p>
+      <p>표시를 누르면 언제 제보된 쓰레기통인지 보입니다. 가 보셨는데 없다면 "없어졌어요"로 알려 주세요. 확인되면 지도에서 내립니다.</p></div>
+  </div>
+  <div class="hpage" id="helpPage4" hidden>
+    <div class="hitem"><div class="hname"><b>어디쓰와 구청·시청</b></div>
+      <p>어디쓰는 주민이 함께 보는 지도이고, 제보가 경산시나 다른 기관에 전달되지는 않습니다. 쓰레기를 치워 달라는 민원, 무단투기 과태료 신고와 포상금 신청은 안전신문고(앱이나 safetyreport.go.kr)로 따로 해 주세요.</p>
+      <p>무단투기 포상금은 경산시 조례에 따라 직접 본 위반 행위를 본 날부터 7일 안에 신고해야 받을 수 있습니다. 어디쓰에만 알리시면 이 기한을 놓칠 수 있습니다.</p></div>
+    <div class="hitem"><div class="hname"><b>치워진 곳과 오래된 제보</b></div>
+      <p>치워졌다는 알림이 확인되면 그 표시는 지도에서 내려갑니다. 같은 자리에 다시 버려지면 새 제보 카드에 "이 자리에서 전에 치워졌습니다"가 함께 보입니다. 8주 동안 새 제보나 확인이 없는 곳에는 "오래된 제보"가 붙습니다.</p></div>
+  </div>
+  <div class="hnav"><button class="btn" id="btnHelpPrev" type="button">이전</button><span class="pg" id="helpPg">1 / 2</span><button class="btn main" id="btnHelpNext" type="button">다음</button></div>
+</div></div>
+
+<!-- 계정 판. 안의 칸 가운데 하나만 보인다 -->
+<div class="sheet acct" id="acct" role="dialog" aria-labelledby="acctTitle" hidden><div class="inner">
+  <div class="head"><h2 id="acctTitle" tabindex="-1"></h2>
+    <button class="close" id="btnAcctClose" type="button" aria-label="닫기"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3 L17 17 M17 3 L3 17" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+
+  <div id="paneLogin" hidden>
+    <!-- 카카오 로그인 단추 안내: 노란 바탕(#FEE500), 말풍선 표시, 글자 85% 검정 -->
+    <button class="btn kakao" id="btnKakao" type="button"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5C5.3 2.5 1.5 5.5 1.5 9.2c0 2.4 1.6 4.5 4 5.7l-1 3.6 4.1-2.7c.5.1.9.1 1.4.1 4.7 0 8.5-3 8.5-6.7S14.7 2.5 10 2.5z" fill="#000"/></svg>카카오 로그인</button>
+    <button class="btn naver" id="btnNaver" type="button"><img src="naver-n.png" width="16" height="16" alt="">네이버 로그인</button>
+    <p class="login-tip">· 제보와 문의는 로그인 후 이용 가능합니다.<br>· 지도 이용은 로그인 없이 가능합니다.</p>
+  </div>
+
+  <form id="paneProfile" novalidate hidden>
+    <p class="note" style="margin-top:0">지도에서 남에게 보일 수 있는 이름입니다. 실명은 피해 주세요.</p>
+    <label class="lab" for="nickname">닉네임<span>2~12자, 한글·영문·숫자</span></label>
+    <input class="field" id="nickname" maxlength="12" autocomplete="off" aria-describedby="errNick">
+    <p class="err" id="errNick" role="alert" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 L15 14 H1Z" fill="#C8323A"/><path d="M8 6 V10" stroke="#fff" stroke-width="1.6"/><circle cx="8" cy="12" r=".9" fill="#fff"/></svg><span id="errNickText"></span></p>
+    <div id="agrees" class="shown">
+      <label class="check"><input type="checkbox" id="agAge"><span><b>[필수] 만 14세 이상입니다</b><span>14세 미만은 가입할 수 없습니다</span></span></label>
+      <label class="check"><input type="checkbox" id="agTerms"><span><b>[필수] 이용약관에 동의합니다</b><span>제보할 때 지킬 것, 신고, 탈퇴가 적혀 있습니다</span></span></label>
+      <!-- 개인정보는 동의 체크를 받지 않고 알린다 (개인정보보호위원회 통합 안내서 p.129: 필수 동의 대신 고지 후 확인) -->
+      <div class="notice-box" id="privacyNotice">
+        <b>개인정보는 이렇게 다룹니다</b>
+        <ul>
+          <li>받는 것: 카카오로 들어오시면 카카오 회원번호와 닉네임, 네이버로 들어오시면 네이버 회원 번호. 그리고 어디쓰 닉네임, 보내신 제보(지도에서 정한 자리, 메모, 가린 사진)</li>
+          <li>쓰는 곳: 로그인 확인, 제보를 지도에 보이기, 장난 제보 막기. 남에게 넘기거나 팔지 않습니다</li>
+          <li>지우는 때: 탈퇴하면 계정과 닉네임을 바로 지웁니다. 제보는 직접 지울 수 있습니다</li>
+          <li>맡기는 외국 회사: Supabase(데이터 보관, 데이터는 서울 서버에 둠), Cloudflare(서버 실행, 미국)</li>
+        </ul>
+        <span>"시작하기"를 누르면 이 안내를 확인한 것으로 봅니다.</span>
+      </div>
+      <p class="legal-links"><a href="terms.html" target="_blank" rel="noopener">이용약관 전문</a> · <a href="privacy.html" target="_blank" rel="noopener">개인정보 처리방침 전문</a></p>
+    </div>
+    <p class="err" id="errAgree" role="alert" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 L15 14 H1Z" fill="#C8323A"/><path d="M8 6 V10" stroke="#fff" stroke-width="1.6"/><circle cx="8" cy="12" r=".9" fill="#fff"/></svg><span id="errAgreeText">만 14세 이상 확인과 이용약관 동의에 체크해 주세요.</span></p>
+    <button class="btn main shown" id="btnProfileSave" type="submit">시작하기</button>
+  </form>
+
+
+  <div id="paneMine" hidden>
+    <dl class="kv" id="mineInfo"></dl>
+    <div class="lab" style="margin-top:4px"><em>보낸 제보</em><span id="mineN"></span></div>
+    <p class="note" id="mineEmpty" hidden>아직 보낸 제보가 없습니다.</p>
+    <div id="mineList"></div>
+  </div>
+
+  <!-- 장소 메모(2026-12-04). 누구나 읽고, 로그인하고 닉네임을 정한 분이 쓰고 좋아요를 누른다 -->
+  <div id="paneMemo" hidden>
+    <p class="note" style="margin-top:0" id="memoPlace"></p>
+    <form id="memoForm" novalidate>
+      <label class="lab" for="memoBody">메모 남기기<span id="memoCount">0 / 80</span></label>
+      <textarea id="memoBody" maxlength="80" placeholder="예: 저녁 7시 이후에 내놓으면 다음 날 아침에 가져가요"></textarea>
+      <label class="check" style="border:0"><input type="checkbox" id="memoHideName" checked><span><b>내 닉네임 숨기기</b><span>내 닉네임을 숨기고 '익명'으로 작성합니다.</span></span></label>
+      <p class="err" id="errMemoNew" role="alert" hidden></p>
+      <button class="btn main" id="btnMemoSend" type="submit">남기기</button>
+      <p class="note">이름, 전화번호, 집 주소, 남을 탓하는 글은 적지 마세요. 신고가 들어오면 가려집니다.</p>
+    </form>
+    <div class="mlist" id="memoList"></div>
+  </div>
+
+  <!-- 문의함 (로그인한 사람). inquiry.js가 다룬다 -->
+  <div id="paneInq" hidden>
+    <button class="btn" id="btnInqNew" type="button">새 문의 쓰기</button>
+    <div id="inqList"></div>
+  </div>
+  <form id="paneInqNew" novalidate hidden>
+    <fieldset id="inqKinds"><legend>문의 유형</legend></fieldset>
+    <label class="lab" for="inqBody">내용<span id="inqCount">0 / 500</span></label>
+    <textarea id="inqBody" class="tall"></textarea>
+    <p class="note">문의 글은 답변을 마친 뒤 1년 또는 탈퇴 때까지 보관합니다. 이름, 전화번호, 집 주소는 적지 마세요. 보내기를 누르시면 이 안내를 확인하신 것으로 봅니다.</p>
+    <p class="err" id="errInq" role="alert" hidden></p>
+    <button class="btn main" id="btnInqSend" type="submit">보내기</button>
+  </form>
+  <form id="paneInqView" novalidate hidden>
+    <div id="inqThread"></div>
+    <label class="lab" for="inqMoreBody">이어 묻기<span id="inqMoreCount">0 / 500</span></label>
+    <textarea id="inqMoreBody"></textarea>
+    <p class="err" id="errInqMore" role="alert" hidden></p>
+    <div class="two shown"><button class="btn" id="btnInqBack" type="button">목록</button><button class="btn main" id="btnInqMore" type="submit">보내기</button></div>
+    <p class="note">보낸 글은 고칠 수 없습니다. 이어 물으면 다시 "답변 대기 중"이 됩니다.</p>
+  </form>
+
+  <!-- 삭제 요청 (로그인하지 않아도) -->
+  <!-- 신고하기(2026-12-04, 삭제 요청을 합침). 로그인한 사람만. 이유 여섯 가지 -->
+  <form id="paneTd" novalidate hidden>
+    <div class="tdtarget" id="tdTarget"></div>
+    <fieldset><legend>신고하는 이유</legend>
+      <label class="opt"><input type="radio" name="tdReason" value="obscene"><span><b>신체 노출·음란한 사진</b></span></label>
+      <label class="opt"><input type="radio" name="tdReason" value="face"><span><b>얼굴이나 몸을 알아볼 수 있어요</b></span></label>
+      <label class="opt"><input type="radio" name="tdReason" value="private"><span><b>전화번호·주소·문패·번호판이 보여요</b></span></label>
+      <label class="opt"><input type="radio" name="tdReason" value="abuse"><span><b>욕설·비방·혐오</b></span></label>
+      <label class="opt"><input type="radio" name="tdReason" value="spam"><span><b>쓰레기와 상관없어요</b><span>광고, 장난, 같은 글 반복</span></span></label>
+      <label class="opt"><input type="radio" name="tdReason" value="other"><span><b>그 밖에 내 권리를 침해해요</b></span></label>
+    </fieldset>
+    <label class="lab" for="tdDetail">자세한 내용 (선택)<span id="tdCount">0 / 300</span></label>
+    <textarea id="tdDetail" placeholder="예: 사진 오른쪽의 파란 대문이 우리 집입니다."></textarea>
+    <div id="tdHuman" hidden></div>
+    <p class="err" id="errTd" role="alert" hidden></p>
+    <button class="btn main shown" id="btnTdSend" type="submit">신고하기</button>
+    <p class="note">노출·개인정보·권리침해 신고는 받는 즉시 가리고, 욕설·상관없음 신고는 두 분이 신고하면 가립니다. 운영자가 30일 안에 판단하고 결과는 문의함에 알려 드립니다. 누가 신고했는지는 알리지 않습니다. 거짓 신고는 하지 말아 주세요. 하루 5건까지 보낼 수 있습니다(<a href="terms.html#t6">이용약관 제6조</a>).</p>
+  </form>
+  <div id="paneTdDone" hidden>
+    <p class="note" style="margin-top:0">제보는 지금 가려졌습니다. 아래 번호로 결과를 볼 수 있습니다. 결과는 마이페이지의 문의함으로도 알려 드립니다.</p>
+    <p class="code" id="tdCode"></p>
+    <p class="note"><span id="tdDue"></span>까지 결과를 알려 드립니다. 메일로 받고 싶으시면 <a href="privacy.html#a9">운영자 이메일</a>로 이 번호를 보내 주세요.</p>
+    <div class="two"><button class="btn" id="btnTdCopy" type="button">번호 복사</button><button class="btn main" id="btnTdOk" type="button">확인</button></div>
+  </div>
+  <form id="paneLookup" novalidate hidden>
+    <label class="lab" for="lookupCode">조회 번호</label>
+    <input class="field" id="lookupCode" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="예: K7M2-9QXA-T4LD">
+    <p class="err" id="errLookup" role="alert" hidden></p>
+    <button class="btn main shown" id="btnLookup" type="submit">보기</button>
+    <div id="lookupResult" aria-live="polite"></div>
+    <div class="saved" id="lookupSaved" hidden></div>
+  </form>
+</div></div>
+
+<!-- 마이페이지(2026-12-04): 휴대폰은 화면 전체, PC는 왼쪽 패널. ←와 뒤로 가기로 한 걸음씩 돌아온다 -->
+<section class="mypage" id="myPage" aria-labelledby="myTitle" hidden>
+  <div class="mhead"><button type="button" class="mback" id="btnMyBack" aria-label="지도로 돌아가기"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M14 4 L7 11 L14 18" fill="none" stroke="#1B2233" stroke-width="2.2"/></svg><span></span></button><h2 id="myTitle" tabindex="-1">마이페이지</h2></div>
+  <div class="mbody" id="myBody"></div>
+</section>
+<!-- 지우기와 탈퇴를 한 번 더 묻는 창 -->
+<div class="ask" id="confirm" hidden><div class="box" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+  <h2 id="confirmTitle"></h2>
+  <div id="confirmBody"></div>
+  <div class="two even"><button class="btn" id="btnConfirmNo" type="button">취소</button><button class="btn danger" id="btnConfirmYes" type="button"></button></div>
+</div></div>
+
+<div class="cover" id="cover" role="dialog" aria-modal="true" aria-labelledby="coverTitle" hidden>
+  <div class="head">
+    <h2 id="coverTitle" tabindex="-1">가릴 곳을 확인하세요</h2>
+    <p id="coverInfo" aria-live="polite"></p>
+    <p>자동으로는 다 찾지 못합니다. 놓친 얼굴과 자동차 번호판은 손가락으로 문질러 가려 주세요. 가려진 곳을 누르면 벗겨집니다.</p>
+    <p id="coverKeepNote"></p>
+  </div>
+  <div class="stage"><canvas id="coverCanvas" aria-label="넣을 사진. 손가락으로 문지르면 가려집니다"></canvas></div>
+  <div class="foot"><div class="inner three">
+    <button class="btn" id="btnCoverCancel" type="button">취소</button>
+    <button class="btn" id="btnCoverUndo" type="button">되돌리기</button>
+    <button class="btn main" id="btnCoverOk" type="button">이 사진 쓰기</button>
+  </div></div>
+</div>
+
+<div class="choose" id="choose"><div class="box" role="dialog" aria-modal="true" aria-labelledby="chooseTitle">
+  <h2 id="chooseTitle" tabindex="-1">무엇을 제보하나요</h2>
+  <p>고르면 그 표시가 지도 가운데에 뜹니다. 지도를 움직여 자리를 맞춰 주세요.</p>
+  <button class="pick" type="button" data-kind="dumping"><img src="markers/bag-dumping.svg" alt=""><span><b>무단투기 장소</b><span>버리면 안 되는 곳에 버려진 쓰레기</span></span></button>
+  <button class="pick" type="button" data-kind="unofficial_spot"><img src="markers/bag-spot.svg" alt=""><span><b>비공식 배출 장소</b><span>공식 배출 장소는 아닌데 내놓으면 수거해 가는 곳</span></span></button>
+  <button class="pick" type="button" data-kind="litter_bin"><img src="markers/bin.svg" alt=""><span><b>쓰레기통 장소</b><span>길에 놓여 누구나 쓸 수 있는 공공 쓰레기통</span></span></button>
+  <button class="btn" id="btnChooseCancel" type="button" style="margin-top:12px;width:100%">취소</button>
+</div></div>
+<div class="bar guide"><span id="guideMain">지도를 움직여 표시를 맞추세요</span><small id="guideSub">지도를 누르면 그 자리가 가운데로 옵니다</small></div>
+<img class="aim" id="aimPin" src="markers/pin.svg" alt="">
+<div class="addr" id="addr" aria-live="polite"></div>
+<div class="bar bottom" id="barAim"><div class="inner">
+  <div class="addrsearch">
+    <input id="addrInput" type="search" enterkeyhint="search" autocomplete="off" placeholder="자리를 확인하는 중" aria-label="주소나 장소 이름으로 찾기. 지금 칸에 보이는 글은 지도 가운데의 주소입니다" aria-controls="addrList">
+    <ul id="addrList" hidden></ul>
+  </div>
+  <div class="two"><button class="btn" id="btnAimCancel" type="button">취소</button><button class="btn main" id="btnAimOk" type="button">이 자리로 정하기</button></div>
+</div></div>
+
+<form class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" novalidate>
+  <div class="inner">
+    <div class="head"><h2 id="sheetTitle" tabindex="-1">무엇을 알리나요</h2>
+      <button class="close" id="btnClose" type="button" aria-label="닫기"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3 L17 17 M17 3 L3 17" stroke="#1B2233" stroke-width="2"/></svg></button></div>
+    <p class="err" id="errKind" role="alert" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 L15 14 H1Z" fill="#C8323A"/><path d="M8 6 V10" stroke="#fff" stroke-width="1.6"/><circle cx="8" cy="12" r=".9" fill="#fff"/></svg><span>무엇을 알리는지 하나를 골라 주세요.</span></p>
+    <p class="fixname" id="fixName" hidden></p>
+    <fieldset id="kinds" aria-describedby="errKind">
+      <legend>무엇을 알리나요</legend>
+      <label class="opt"><input type="radio" name="kind" value="dumping"><span><b>무단투기 장소</b><span>버리면 안 되는 곳에 버려진 쓰레기</span></span></label>
+      <label class="opt"><input type="radio" name="kind" value="unofficial_spot"><span><b>비공식 배출 장소</b><span>공식 배출 장소는 아닌데 내놓으면 수거해 가는 곳</span></span></label>
+      <label class="opt"><input type="radio" name="kind" value="litter_bin"><span><b>쓰레기통 장소</b><span>길에 놓여 누구나 쓸 수 있는 공공 쓰레기통</span></span></label>
+    </fieldset>
+    <!-- 쓰레기통 장소를 골랐을 때만 보인다. 국내 공개 자료와 제보 앱이 일반쓰레기/재활용 둘로 가른다. 모르면 고르지 않아도 된다 -->
+    <div id="binKinds" hidden>
+      <div class="lab"><em>버릴 수 있는 것 (선택)</em></div>
+      <fieldset class="chips">
+        <legend>이 쓰레기통에 버릴 수 있는 것</legend>
+        <label><input type="radio" name="binKind" value="general"><span>일반쓰레기</span></label>
+        <label><input type="radio" name="binKind" value="recycle"><span>재활용</span></label>
+        <label><input type="radio" name="binKind" value="both"><span>둘 다</span></label>
+      </fieldset>
+    </div>
+    <p class="near" id="near" aria-live="polite" hidden></p>
+    <label class="lab" for="memo"><em id="memoLabel">메모 (선택)</em><span id="count">0 / 200</span></label>
+    <p class="err" id="errMemo" role="alert" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 L15 14 H1Z" fill="#C8323A"/><path d="M8 6 V10" stroke="#fff" stroke-width="1.6"/><circle cx="8" cy="12" r=".9" fill="#fff"/></svg><span id="errMemoText"></span></p>
+    <textarea id="memo" aria-describedby="errMemo"></textarea>
+    <div class="lab"><em>사진 (선택)</em></div>
+    <div class="pick" id="photoPick">
+      <button class="btn" id="btnShoot" type="button">지금 찍기</button>
+      <button class="btn" id="btnPick" type="button">찍어 둔 사진 고르기</button>
+    </div>
+    <p class="busy" id="photoBusy" role="status" aria-live="polite"></p>
+    <!-- 종류를 jpeg와 png로 좁혀 두면 아이폰이 자기 형식(HEIC) 사진을 JPEG로 바꿔 넘긴다 -->
+    <input type="file" id="fileShoot" accept="image/jpeg,image/png" capture="environment" hidden>
+    <input type="file" id="filePick" accept="image/jpeg,image/png" hidden>
+    <div class="photobox" id="photoBox" hidden>
+      <img id="photoPrev" alt="넣을 사진">
+      <div><p id="photoInfo"></p><p class="warn" id="photoWarn" hidden>사진을 찍은 곳과 정한 자리가 멉니다. 같은 곳이 맞는지 확인해 주세요.</p><button class="btn" id="btnPhotoDrop" type="button">사진 빼기</button></div>
+    </div>
+    <p class="err" id="errPhoto" role="alert" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 L15 14 H1Z" fill="#C8323A"/><path d="M8 6 V10" stroke="#fff" stroke-width="1.6"/><circle cx="8" cy="12" r=".9" fill="#fff"/></svg><span id="errPhotoText"></span></p>
+    <label class="check" id="showNameRow"><input type="checkbox" id="hideName" checked><span><b>내 닉네임 숨기기</b><span>내 닉네임을 숨기고 '익명'으로 제보합니다.</span></span></label>
+    <p class="note" id="noteText" style="white-space: pre-line"></p>
+    <p class="err" id="errSend" role="alert" hidden><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 L15 14 H1Z" fill="#C8323A"/><path d="M8 6 V10" stroke="#fff" stroke-width="1.6"/><circle cx="8" cy="12" r=".9" fill="#fff"/></svg><span id="errSendText"></span></p>
+    <div class="two">
+      <button class="btn" id="btnReaim" type="button">자리 다시 고르기</button>
+      <button class="btn main" id="btnSend" type="submit">보내기</button>
+    </div>
+  </div>
+</form>
+
+<div class="bar bottom done" id="barDone"><div class="inner">
+  <h2 id="doneTitle" tabindex="-1">접수됐습니다</h2>
+  <p id="doneText"></p>
+  <button class="btn main" id="btnBack" type="button">지도로 돌아가기</button>
+</div></div>
+
+<script src="config.js"></script>
+<!-- Supabase 로그인 기능을 부르는 코드 묶음. 공식 문서의 CDN 방식이고 버전을 고정한다 -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script src="account.js"></script>
+<script src="inquiry.js"></script>
+<script src="map.js"></script>
+<script src="photo.js"></script>
+<script src="cover.js"></script>
+<script src="index.js"></script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+<!-- 어디쓰 지도 표시. 삭제 요청으로 가려 둔 제보: 회색 봉투에 가로줄 둘. 봉투 바닥 가운데(16, 38)가 가리키는 자리다 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 38 40" width="38" height="40"><path d="M12 15 L9 7 L16 10 L23 7 L20 15 C28 19 30 35 25 38 H7 C2 35 4 19 12 15Z" fill="#7A808B" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M12 15 H20" stroke="#fff" stroke-width="2"/><path d="M10 24 H22 M10 30 H22" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
